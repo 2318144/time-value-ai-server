@@ -12,7 +12,7 @@ dotenv.config();
 
 const app = express();
 
-const SERVER_VERSION = "memory-value-25-v20-ai-tiebreak";
+const SERVER_VERSION = "memory-value-25-v21-criterion-reasons";
 const PORT = process.env.PORT || 3000;
 
 const APP_TIME_ZONE = "Asia/Tokyo";
@@ -122,10 +122,16 @@ const analysisSchema = {
         "記念性、希少性、特別性、記憶として残る濃さ"
     },
 
-    reason: {
-      type: "string",
-      description:
-        "emotion、meaning、relationship、future、rarityの各点数と採点根拠"
+    criterionReasons: {
+      type: "object",
+      properties: {
+        emotion: { type: "string", description: "感情の採点根拠のみ" },
+        meaning: { type: "string", description: "学びの採点根拠のみ" },
+        rarity: { type: "string", description: "希少性の採点根拠のみ" },
+        relationship: { type: "string", description: "人間関係の採点根拠のみ" },
+        future: { type: "string", description: "将来への影響の採点根拠のみ" }
+      },
+      required: ["emotion", "meaning", "rarity", "relationship", "future"]
     },
 
     usedUserProfile: {
@@ -180,7 +186,7 @@ const analysisSchema = {
     "relationship",
     "future",
     "rarity",
-    "reason",
+    "criterionReasons",
     "usedUserProfile",
     "usedProfileItems",
     "userProfileReason",
@@ -436,6 +442,7 @@ app.post(
 
       let descriptions =
         normalizeDescriptions(result);
+      const criterionReasons = normalizeCriterionReasons(result.criterionReasons);
 
       const profileUsage =
         normalizeProfileUsage(result);
@@ -530,8 +537,9 @@ app.post(
         primaryCriterionReason: primaryResult.primaryCriterionReason,
         primaryCriterionSource: primaryResult.source,
 
-        reason:
-          descriptions.reason,
+        criterionReasons,
+        // 旧HTMLとの互換性を維持するため、従来の文字列も返す。
+        reason: Object.entries(criterionReasons).map(([key, text]) => `${key}：${text}`).join("\n"),
 
         usedUserProfile:
           profileUsage.usedUserProfile,
@@ -1828,20 +1836,13 @@ function createAnalysisPrompt({
 日時、場所、予定を並べるだけにしないでください。
 
 =====================================
-【5：reason】
+【5：criterionReasons】
 =====================================
 
-次の5項目について、
-何点にしたかと具体的な採点根拠を説明してください。
-
-・emotion
-・meaning
-・relationship
-・future
-・rarity
-
-各項目について、
-「〇点。理由は～」のように説明してください。
+emotion、meaning、rarity、relationship、future の5項目について、
+criterionReasons の各キーに具体的な採点根拠を1～2文で記述してください。
+点数や項目名は文章に含めず、理由だけを書いてください。
+根拠が不足する場合は判断できない理由を記述し、事実を作らないでください。
 
 =====================================
 【代表価値の選定：primaryCriterion / primaryCriterionReason】
@@ -2174,7 +2175,7 @@ rarity：
 ・memorySummaryは写真全体から分かる思い出の概要にしてください。
 ・contextMeaningは付随情報から分かる背景や意味にしてください。
 ・valueReasonは将来残す価値を説明してください。
-・reasonは点数と採点根拠を説明してください。
+・criterionReasonsは5項目それぞれの採点根拠のみを記述し、点数を含めないでください。
 ・primaryCriterionは最高得点の候補から選んだ代表価値キーです。
 ・primaryCriterionReasonは写真・メモに根拠を置いた代表価値の選定理由です。
 ・usedUserProfileは本人情報を実際に評価へ使ったかを示してください。
@@ -2325,6 +2326,14 @@ primaryCriterion に候補キー、primaryCriterionReason に具体的な比較�
 // 文章補正
 // =====================================
 
+function normalizeCriterionReasons(value) {
+  const reasons = {};
+  for (const key of ["emotion", "meaning", "rarity", "relationship", "future"]) {
+    reasons[key] = normalizeText(value?.[key], "評価理由を取得できませんでした。");
+  }
+  return reasons;
+}
+
 function normalizeDescriptions(
   result
 ) {
@@ -2351,12 +2360,6 @@ function normalizeDescriptions(
       normalizeText(
         result.valueReason,
         "この思い出が持つ時間価値の理由を取得できませんでした。"
-      ),
-
-    reason:
-      normalizeText(
-        result.reason,
-        "各項目の点数評価理由を取得できませんでした。"
       )
   };
 }
@@ -2460,7 +2463,7 @@ async function regenerateDescriptions({
   scores
 }) {
   const prompt = `
-以下の5文章には、
+以下の4文章には、
 内容の重複または役割の混在があります。
 
 評価対象は写真そのものではなく、
@@ -2481,8 +2484,6 @@ contextMeaning：
 valueReason：
 この思い出を将来残す価値を書く。
 
-reason：
-5項目の点数と採点根拠だけを書く。
 
 =====================================
 【現在の文章】
@@ -2500,8 +2501,6 @@ ${descriptions.contextMeaning}
 valueReason：
 ${descriptions.valueReason}
 
-reason：
-${descriptions.reason}
 
 =====================================
 【入力情報】
@@ -2522,7 +2521,7 @@ UTCへ変換し直さないでください。
 点数：
 ${JSON.stringify(scores, null, 2)}
 
-5文章は同じ内容にしないでください。
+4文章は同じ内容にしないでください。
 
 JSON以外は出力しないでください。
 `;
@@ -2573,12 +2572,6 @@ JSON以外は出力しないでください。
               type: "string",
               description:
                 "この思い出を将来残す価値"
-            },
-
-            reason: {
-              type: "string",
-              description:
-                "5項目の点数と採点根拠"
             }
           },
 
@@ -2586,8 +2579,7 @@ JSON以外は出力しないでください。
             "memoryTitle",
             "memorySummary",
             "contextMeaning",
-            "valueReason",
-            "reason"
+            "valueReason"
           ]
         },
 
@@ -2628,12 +2620,6 @@ JSON以外は出力しないでください。
       normalizeText(
         regenerated.valueReason,
         descriptions.valueReason
-      ),
-
-    reason:
-      normalizeText(
-        regenerated.reason,
-        descriptions.reason
       )
   };
 }
@@ -2664,11 +2650,6 @@ function findDuplicateFields(
     [
       "valueReason",
       descriptions.valueReason
-    ],
-
-    [
-      "reason",
-      descriptions.reason
     ]
   ];
 
