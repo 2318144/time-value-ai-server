@@ -12,16 +12,13 @@ dotenv.config();
 
 const app = express();
 
-const SERVER_VERSION = "memory-value-25-v21-criterion-reasons";
+const SERVER_VERSION = "memory-value-25-v22-no-history";
 const PORT = process.env.PORT || 3000;
 
 const APP_TIME_ZONE = "Asia/Tokyo";
 
-const MAX_PHOTO_COUNT = 10;
+const MAX_PHOTO_COUNT = 3;
 const MAX_AI_PHOTO_COUNT = 3;
-const MAX_HISTORY_COUNT = 20;
-const MAX_HISTORY_PROMPT_COUNT = 20;
-const MAX_HISTORY_TEXT_LENGTH = 600;
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
 app.use(cors());
@@ -152,18 +149,6 @@ const analysisSchema = {
         "本人情報をどのように評価へ反映したか。利用していない場合は、その理由を説明する"
     },
 
-    usedMemoryHistory: {
-      type: "boolean",
-      description:
-        "過去の思い出から算出した価値傾向を今回の評価へ実際に利用した場合はtrue"
-    },
-
-    historyReferenceReason: {
-      type: "string",
-      description:
-        "過去の思い出の傾向を今回の評価へどう反映したか。利用していない場合はその理由"
-    },
-
     primaryCriterion: {
       type: "string",
       enum: ["emotion", "meaning", "relationship", "future", "rarity"],
@@ -190,8 +175,6 @@ const analysisSchema = {
     "usedUserProfile",
     "usedProfileItems",
     "userProfileReason",
-    "usedMemoryHistory",
-    "historyReferenceReason",
     "primaryCriterion",
     "primaryCriterionReason",
   ]
@@ -305,16 +288,6 @@ app.post(
           req.body.userProfile
         );
 
-      const memoryHistory =
-        parseMemoryHistory(
-          req.body.memoryHistory
-        );
-
-      const learnedValueProfile =
-        createLearnedValueProfile(
-          memoryHistory
-        );
-
       const files =
         req.files || [];
 
@@ -327,8 +300,6 @@ app.post(
         category,
         memo,
         userProfile,
-        memoryHistory,
-        learnedValueProfile,
         files,
         photoContexts
       });
@@ -362,8 +333,6 @@ app.post(
           fileCount: files.length,
           formattedPhotoContexts,
           userProfile,
-          memoryHistory,
-          learnedValueProfile
         });
 
       console.log(
@@ -447,11 +416,6 @@ app.post(
       const profileUsage =
         normalizeProfileUsage(result);
 
-      const historyUsage =
-        normalizeHistoryUsage(
-          result,
-          learnedValueProfile
-        );
       /*
         各説明文が同じ文章になった場合は、
         文章部分だけ再生成する。
@@ -549,17 +513,6 @@ app.post(
 
         userProfileReason:
           profileUsage.userProfileReason,
-
-        usedMemoryHistory:
-          historyUsage.usedMemoryHistory,
-
-        historyReferenceReason:
-          historyUsage.historyReferenceReason,
-
-        learnedValueProfile,
-
-        historyCountUsed:
-          learnedValueProfile.historyCount,
 
         receivedUserProfile: {
           birthday:
@@ -685,651 +638,6 @@ function parseUserProfile(
       job: ""
     };
   }
-}
-
-// =====================================
-// 過去の思い出JSONの解析
-// =====================================
-
-function parseMemoryHistory(
-  memoryHistoryText
-) {
-  try {
-    const parsed =
-      JSON.parse(
-        memoryHistoryText || "[]"
-      );
-
-    if (!Array.isArray(parsed)) {
-      return [];
-    }
-
-    return parsed
-      .slice(0, MAX_HISTORY_COUNT)
-      .map((memory) => {
-        const hasUserScores =
-          hasAnyDefinedScore([
-            memory.userEmotion,
-            memory.userMeaning,
-            memory.userRelationship,
-            memory.userFuture,
-            memory.userRarity,
-            memory.userScore?.emotion,
-            memory.userScore?.meaning,
-            memory.userScore?.relationship,
-            memory.userScore?.future,
-            memory.userScore?.rarity
-          ]);
-
-        const scores = {
-          emotion:
-            normalizeScore(
-              firstDefinedValue(
-                memory.userEmotion,
-                memory.userScore?.emotion,
-                memory.emotion,
-                memory.aiScore?.emotion
-              )
-            ),
-
-          meaning:
-            normalizeScore(
-              firstDefinedValue(
-                memory.userMeaning,
-                memory.userScore?.meaning,
-                memory.meaning,
-                memory.learning,
-                memory.experience,
-                memory.aiScore?.meaning
-              )
-            ),
-
-          relationship:
-            normalizeScore(
-              firstDefinedValue(
-                memory.userRelationship,
-                memory.userScore?.relationship,
-                memory.relationship,
-                memory.people,
-                memory.aiScore?.relationship
-              )
-            ),
-
-          future:
-            normalizeScore(
-              firstDefinedValue(
-                memory.userFuture,
-                memory.userScore?.future,
-                memory.future,
-                memory.futureImpact,
-                memory.growth,
-                memory.aiScore?.future
-              )
-            ),
-
-          rarity:
-            normalizeScore(
-              firstDefinedValue(
-                memory.userRarity,
-                memory.userScore?.rarity,
-                memory.rarity,
-                memory.special,
-                memory.aiScore?.rarity
-              )
-            )
-        };
-
-        const calculatedTotal =
-          calculateScore(scores);
-
-        return {
-          category:
-            normalizeHistoryText(
-              memory.category
-            ),
-
-          memo:
-            normalizeHistoryText(
-              memory.memo
-            ),
-
-          memoryTitle:
-            normalizeHistoryText(
-              firstDefinedValue(
-                memory.memoryTitle,
-                memory.title
-              )
-            ),
-
-          memorySummary:
-            normalizeHistoryText(
-              firstDefinedValue(
-                memory.memorySummary,
-                memory.summary
-              )
-            ),
-
-          contextMeaning:
-            normalizeHistoryText(
-              memory.contextMeaning
-            ),
-
-          valueReason:
-            normalizeHistoryText(
-              memory.valueReason
-            ),
-
-          historyReferenceReason:
-            normalizeHistoryText(
-              memory.historyReferenceReason
-            ),
-
-          primaryCriterion:
-            normalizeHistoryText(
-              memory.primaryCriterion
-            ),
-
-          userPriority:
-            normalizeHistoryText(
-              memory.userPriority
-            ),
-
-          correctionReason:
-            normalizeHistoryText(
-              firstDefinedValue(
-                memory.correctionReason,
-                memory.userCorrectionReason
-              )
-            ),
-
-          scoreSource:
-            hasUserScores
-              ? "user-corrected"
-              : normalizeHistoryText(
-                  memory.scoreSource
-                ) || "ai",
-
-          emotion:
-            scores.emotion,
-
-          meaning:
-            scores.meaning,
-
-          relationship:
-            scores.relationship,
-
-          future:
-            scores.future,
-
-          rarity:
-            scores.rarity,
-
-          totalScore:
-            normalizeHistoryTotalScore(
-              firstDefinedValue(
-                memory.userTotalScore,
-                memory.totalScore
-              ),
-              calculatedTotal
-            ),
-
-          createdAt:
-            normalizeHistoryText(
-              firstDefinedValue(
-                memory.createdAt,
-                memory.date
-              )
-            )
-        };
-      });
-
-  } catch (error) {
-    console.error(
-      "memoryHistory解析エラー:",
-      error
-    );
-
-    return [];
-  }
-}
-
-// =====================================
-// 過去の思い出から利用者の価値傾向を作成
-// =====================================
-
-function createLearnedValueProfile(
-  memoryHistory
-) {
-  if (
-    !Array.isArray(memoryHistory) ||
-    memoryHistory.length === 0
-  ) {
-    return {
-      historyCount: 0,
-
-      averages: {
-        emotion: 0,
-        meaning: 0,
-        relationship: 0,
-        future: 0,
-        rarity: 0,
-        totalScore: 0
-      },
-
-      strongestCriteria: [],
-      frequentCategories: [],
-      representativeMemories: [],
-
-      summary:
-        "過去の思い出がないため、価値傾向はまだ形成されていません。"
-    };
-  }
-
-  const scoreKeys = [
-    "emotion",
-    "meaning",
-    "relationship",
-    "future",
-    "rarity"
-  ];
-
-  const criterionLabels = {
-    emotion: "感情",
-    meaning: "意味・学び",
-    relationship: "人間関係",
-    future: "将来への影響",
-    rarity: "希少性"
-  };
-
-  const sums = {
-    emotion: 0,
-    meaning: 0,
-    relationship: 0,
-    future: 0,
-    rarity: 0,
-    totalScore: 0
-  };
-
-  const categoryCounts =
-    new Map();
-
-  memoryHistory.forEach(
-    (memory) => {
-      scoreKeys.forEach(
-        (key) => {
-          sums[key] +=
-            normalizeScore(
-              memory[key]
-            );
-        }
-      );
-
-      sums.totalScore +=
-        normalizeHistoryTotalScore(
-          memory.totalScore,
-          calculateScore(memory)
-        );
-
-      const category =
-        normalizeHistoryText(
-          memory.category
-        );
-
-      if (category) {
-        categoryCounts.set(
-          category,
-          (categoryCounts.get(category) || 0) + 1
-        );
-      }
-    }
-  );
-
-  const averages = {
-    emotion:
-      roundToOneDecimal(
-        sums.emotion /
-        memoryHistory.length
-      ),
-
-    meaning:
-      roundToOneDecimal(
-        sums.meaning /
-        memoryHistory.length
-      ),
-
-    relationship:
-      roundToOneDecimal(
-        sums.relationship /
-        memoryHistory.length
-      ),
-
-    future:
-      roundToOneDecimal(
-        sums.future /
-        memoryHistory.length
-      ),
-
-    rarity:
-      roundToOneDecimal(
-        sums.rarity /
-        memoryHistory.length
-      ),
-
-    totalScore:
-      roundToOneDecimal(
-        sums.totalScore /
-        memoryHistory.length
-      )
-  };
-
-  const strongestCriteria =
-    scoreKeys
-      .map((key) => ({
-        key,
-        label:
-          criterionLabels[key],
-        average:
-          averages[key]
-      }))
-      .sort(
-        (a, b) =>
-          b.average -
-          a.average
-      )
-      .slice(0, 3);
-
-  const frequentCategories =
-    Array.from(
-      categoryCounts.entries()
-    )
-      .map(
-        ([category, count]) => ({
-          category,
-          count
-        })
-      )
-      .sort(
-        (a, b) =>
-          b.count -
-          a.count
-      )
-      .slice(0, 5);
-
-  const representativeMemories =
-    [...memoryHistory]
-      .sort(
-        (a, b) =>
-          b.totalScore -
-          a.totalScore
-      )
-      .slice(0, 3)
-      .map((memory) => ({
-        memoryTitle:
-          memory.memoryTitle ||
-          "タイトルなし",
-
-        category:
-          memory.category ||
-          "未設定",
-
-        totalScore:
-          memory.totalScore,
-
-        valueReason:
-          memory.valueReason ||
-          memory.contextMeaning ||
-          memory.memorySummary ||
-          "説明なし"
-      }));
-
-  const strongestText =
-    strongestCriteria
-      .map(
-        (item) =>
-          `${item.label}（平均${item.average}点）`
-      )
-      .join("、");
-
-  const categoryText =
-    frequentCategories.length > 0
-      ? frequentCategories
-          .map(
-            (item) =>
-              `${item.category}（${item.count}件）`
-          )
-          .join("、")
-      : "分類できるカテゴリなし";
-
-  return {
-    historyCount:
-      memoryHistory.length,
-
-    averages,
-
-    strongestCriteria,
-
-    frequentCategories,
-
-    representativeMemories,
-
-    summary:
-      `過去${memoryHistory.length}件では、${strongestText}が比較的高く、頻出カテゴリは${categoryText}です。`
-  };
-}
-
-// =====================================
-// 学習した価値傾向をプロンプト用文章へ変換
-// =====================================
-
-function formatLearnedValueProfile(
-  learnedValueProfile
-) {
-  if (
-    !learnedValueProfile ||
-    learnedValueProfile.historyCount === 0
-  ) {
-    return `
-過去の思い出：
-登録なし
-
-今回の評価では、
-過去履歴による個人化を行わないでください。
-`.trim();
-  }
-
-  const strongestText =
-    learnedValueProfile
-      .strongestCriteria
-      .map(
-        (item) =>
-          `・${item.label}：平均${item.average}点`
-      )
-      .join("\n");
-
-  const categoriesText =
-    learnedValueProfile
-      .frequentCategories
-      .length > 0
-      ? learnedValueProfile
-          .frequentCategories
-          .map(
-            (item) =>
-              `・${item.category}：${item.count}件`
-          )
-          .join("\n")
-      : "・該当なし";
-
-  const memoriesText =
-    learnedValueProfile
-      .representativeMemories
-      .length > 0
-      ? learnedValueProfile
-          .representativeMemories
-          .map(
-            (memory, index) =>
-              `${index + 1}. ${memory.memoryTitle}／${memory.category}／${memory.totalScore}点\n   ${memory.valueReason}`
-          )
-          .join("\n")
-      : "該当なし";
-
-  return `
-履歴件数：
-${learnedValueProfile.historyCount}件
-
-5項目の平均：
-・感情：${learnedValueProfile.averages.emotion}
-・意味・学び：${learnedValueProfile.averages.meaning}
-・人間関係：${learnedValueProfile.averages.relationship}
-・将来への影響：${learnedValueProfile.averages.future}
-・希少性：${learnedValueProfile.averages.rarity}
-・合計：${learnedValueProfile.averages.totalScore}／25
-
-比較的高い観点：
-${strongestText}
-
-頻出カテゴリ：
-${categoriesText}
-
-代表的な高価値の思い出：
-${memoriesText}
-
-傾向の要約：
-${learnedValueProfile.summary}
-`.trim();
-}
-
-
-// =====================================
-// 過去の思い出をプロンプト用文章へ変換
-// =====================================
-
-function formatMemoryHistoryForPrompt(
-  memoryHistory
-) {
-  if (
-    !Array.isArray(memoryHistory) ||
-    memoryHistory.length === 0
-  ) {
-    return `
-過去の思い出：
-登録なし
-`.trim();
-  }
-
-  return memoryHistory
-    .slice(0, MAX_HISTORY_PROMPT_COUNT)
-    .map((memory, index) => {
-      const title =
-        trimPromptText(
-          memory.memoryTitle ||
-          "タイトルなし"
-        );
-
-      const category =
-        trimPromptText(
-          memory.category ||
-          "未設定"
-        );
-
-      const memo =
-        trimPromptText(
-          memory.memo ||
-          "メモなし"
-        );
-
-      const summary =
-        trimPromptText(
-          memory.memorySummary ||
-          "概要なし"
-        );
-
-      const contextMeaning =
-        trimPromptText(
-          memory.contextMeaning ||
-          "背景情報なし"
-        );
-
-      const valueReason =
-        trimPromptText(
-          memory.valueReason ||
-          "価値理由なし"
-        );
-
-      const primaryCriterion =
-        trimPromptText(
-          memory.primaryCriterion ||
-          "未設定"
-        );
-
-      const userPriority =
-        trimPromptText(
-          memory.userPriority ||
-          "未設定"
-        );
-
-      const correctionReason =
-        trimPromptText(
-          memory.correctionReason ||
-          "修正理由なし"
-        );
-
-      const scoreSource =
-        memory.scoreSource === "user-corrected"
-          ? "本人が修正した点数"
-          : "AIが付けた点数";
-
-      const createdAt =
-        trimPromptText(
-          memory.createdAt ||
-          "日時不明"
-        );
-
-      return `
-【過去の思い出${index + 1}】
-
-タイトル：
-${title}
-
-カテゴリ：
-${category}
-
-本人のメモ：
-${memo}
-
-概要：
-${summary}
-
-背景・意味：
-${contextMeaning}
-
-価値の理由：
-${valueReason}
-
-本人が特に重視した観点：
-${primaryCriterion}
-
-本人の優先事項：
-${userPriority}
-
-点数の情報源：
-${scoreSource}
-
-本人による修正理由：
-${correctionReason}
-
-点数：
-・感情：${memory.emotion}点
-・意味・学び：${memory.meaning}点
-・人間関係：${memory.relationship}点
-・将来への影響：${memory.future}点
-・希少性：${memory.rarity}点
-・合計：${memory.totalScore}／25点
-
-登録日時：
-${createdAt}
-`.trim();
-    })
-    .join("\n\n");
 }
 
 // =====================================
@@ -1721,19 +1029,7 @@ function createAnalysisPrompt({
   fileCount,
   formattedPhotoContexts,
   userProfile,
-  memoryHistory,
-  learnedValueProfile
 }) {
-  const formattedMemoryHistory =
-    formatMemoryHistoryForPrompt(
-      memoryHistory
-    );
-
-  const formattedLearnedProfile =
-    formatLearnedValueProfile(
-      learnedValueProfile
-    );
-
   return `
 あなたは「時間の価値の可視化」アプリで使用する分析AIです。
 
@@ -1746,6 +1042,7 @@ function createAnalysisPrompt({
 5項目・合計25点満点で1回だけ評価してください。
 
 写真枚数を点数に掛けてはいけません。
+今回の写真と付随情報および本人情報のみを評価根拠とし、不明な情報は断定しないでください。
 
 =====================================
 【1：memoryTitle】
@@ -1894,68 +1191,6 @@ ${userProfile.gender || "未設定"}
 ${userProfile.job || "未設定"}
 
 =====================================
-【7：過去の経験・価値観】
-=====================================
-
-次の情報は、
-この利用者が過去に登録した思い出です。
-
-これらは単なる平均値ではなく、
-この利用者がどのような時間に価値を感じやすいかを理解するための
-個人適応用の参考情報です。
-
--------------------------------------
-【過去の思い出一覧】
--------------------------------------
-
-${formattedMemoryHistory}
-
--------------------------------------
-【過去の思い出から算出した価値傾向】
--------------------------------------
-
-${formattedLearnedProfile}
-
-過去の思い出は、
-今回の思い出と関連がある場合だけ参考にしてください。
-
-今回との関連として確認する観点：
-
-・同じ人物または人間関係
-・同じ場所
-・同じカテゴリ
-・似た出来事
-・似た感情
-・似た意味や学び
-・似た将来への影響
-・本人が重視した観点
-
-次のルールを守ってください。
-
-・今回の写真と本人のメモを最優先にする
-・過去の平均点を今回の点数へそのままコピーしない
-・過去に高かった観点という理由だけで点数を上げない
-・関連する具体的な過去の思い出がある場合だけ利用する
-・本人が修正した点数は、AIだけで付けた点数より重要な証拠として扱う
-・本人の修正理由がある場合は、その価値判断を優先して参考にする
-・履歴が少ない場合は、強い価値傾向として断定しない
-・今回と関係しない過去の思い出は利用しない
-
-過去履歴を利用した場合：
-
-・usedMemoryHistoryをtrueにする
-・historyReferenceReasonに、参考にした過去の思い出のタイトルを書く
-・今回との共通点を書く
-・点数または説明へどのように反映したかを書く
-
-過去履歴を利用しなかった場合：
-
-・usedMemoryHistoryをfalseにする
-・historyReferenceReasonに
-「今回の思い出と関連する過去の経験が無かったため利用しませんでした。」
-と記述する
-
-=====================================
 【入力情報】
 =====================================
 
@@ -1995,10 +1230,10 @@ ${formattedPhotoContexts}
 3. 撮影日時
 4. 撮影場所
 5. カレンダー予定
-6. 関連する過去の思い出
+6. カテゴリ
 7. 本人情報
 
-過去の思い出や本人情報を、
+本人情報を、
 今回の写真やメモより優先してはいけません。
 
 =====================================
@@ -2182,13 +1417,6 @@ rarity：
 ・usedProfileItemsは利用した本人情報の項目名を示してください。
 ・userProfileReasonは本人情報をどのように評価へ反映したかを説明してください。
 ・本人情報を利用していない場合も、userProfileReasonを空文字にしないでください。
-・usedMemoryHistoryは過去履歴を実際に評価へ使ったかを示してください。
-・historyReferenceReasonは過去履歴の利用方法または利用しなかった理由を説明してください。
-・relatedPastMemoryは、過去の思い出一覧にあるタイトルまたは「なし」にしてください。
-・pastConnectionTypeは、指定された候補のいずれか1つにしてください。
-・pastConnectionは、現在と過去の具体的な共通点、継続、変化を説明してください。
-・関連がない場合は、relatedPastMemoryを「なし」、pastConnectionTypeを「関連なし」にしてください。
-・過去履歴の平均点を機械的に今回の点数へ適用しないでください。
 ・各文章を同じ内容にしないでください。
 ・同じ文章を複数項目に書かないでください。
 ・不明な情報を事実として断定しないでください。
@@ -2397,41 +1625,6 @@ function normalizeProfileUsage(
         ? usedProfileItems
         : "なし",
     userProfileReason
-  };
-}
-
-// =====================================
-// 過去履歴利用結果の補正
-// =====================================
-
-function normalizeHistoryUsage(
-  result,
-  learnedValueProfile
-) {
-  const hasHistory =
-    learnedValueProfile &&
-    learnedValueProfile.historyCount > 0;
-
-  const usedMemoryHistory =
-    hasHistory &&
-    result.usedMemoryHistory === true;
-
-  const historyReferenceReason =
-    normalizeText(
-      result.historyReferenceReason,
-
-      hasHistory
-        ? (
-            usedMemoryHistory
-              ? "過去の思い出の価値傾向を今回の評価へ反映しました。"
-              : "今回の思い出との明確な関連が確認できなかったため、過去履歴は点数評価に利用していません。"
-          )
-        : "過去の思い出が登録されていないため、履歴による個人化は行っていません。"
-    );
-
-  return {
-    usedMemoryHistory,
-    historyReferenceReason
   };
 }
 
@@ -2799,76 +1992,6 @@ function cleanJsonText(
 
 
 // =====================================
-// 最初に定義されている値を取得
-// =====================================
-
-function firstDefinedValue(
-  ...values
-) {
-  for (const value of values) {
-    if (
-      value !== undefined &&
-      value !== null &&
-      value !== ""
-    ) {
-      return value;
-    }
-  }
-
-  return undefined;
-}
-
-// =====================================
-// 利用者修正点数が存在するか確認
-// =====================================
-
-function hasAnyDefinedScore(
-  values
-) {
-  return values.some(
-    (value) =>
-      value !== undefined &&
-      value !== null &&
-      value !== "" &&
-      Number.isFinite(
-        Number(value)
-      )
-  );
-}
-
-// =====================================
-// プロンプトへ渡す文章の長さを制限
-// =====================================
-
-function trimPromptText(
-  value,
-  maxLength = MAX_HISTORY_TEXT_LENGTH
-) {
-  const text =
-    String(value || "")
-      .replace(
-        /\s+/g,
-        " "
-      )
-      .trim();
-
-  if (!text) {
-    return "";
-  }
-
-  if (text.length <= maxLength) {
-    return text;
-  }
-
-  return (
-    text.slice(
-      0,
-      maxLength
-    ) + "…"
-  );
-}
-
-// =====================================
 // 点数を0～5へ補正
 // =====================================
 
@@ -2955,69 +2078,6 @@ function normalizeProfileValue(
 }
 
 // =====================================
-// 過去履歴用の文字列補正
-// =====================================
-
-function normalizeHistoryText(
-  value
-) {
-  if (
-    value === null ||
-    value === undefined
-  ) {
-    return "";
-  }
-
-  return String(value).trim();
-}
-
-// =====================================
-// 過去履歴の合計点補正
-// =====================================
-
-function normalizeHistoryTotalScore(
-  value,
-  fallback = 0
-) {
-  const number =
-    Number(value);
-
-  if (
-    Number.isFinite(number)
-  ) {
-    return Math.max(
-      0,
-      Math.min(
-        25,
-        Math.round(number)
-      )
-    );
-  }
-
-  return Math.max(
-    0,
-    Math.min(
-      25,
-      Math.round(
-        Number(fallback) || 0
-      )
-    )
-  );
-}
-
-// =====================================
-// 小数第1位へ丸める
-// =====================================
-
-function roundToOneDecimal(
-  value
-) {
-  return Math.round(
-    Number(value) * 10
-  ) / 10;
-}
-
-// =====================================
 // 文字列が存在するか確認
 // =====================================
 
@@ -3038,8 +2098,6 @@ function logRequestInformation({
   category,
   memo,
   userProfile,
-  memoryHistory,
-  learnedValueProfile,
   files,
   photoContexts
 }) {
@@ -3070,20 +2128,6 @@ function logRequestInformation({
     "本人情報:",
     JSON.stringify(
       userProfile,
-      null,
-      2
-    )
-  );
-
-  console.log(
-    "過去の思い出件数:",
-    memoryHistory.length
-  );
-
-  console.log(
-    "学習した価値傾向:",
-    JSON.stringify(
-      learnedValueProfile,
       null,
       2
     )
@@ -3145,7 +2189,7 @@ app.use(
           status: "error",
           serverVersion: SERVER_VERSION,
           error:
-            "選択できる写真は最大10枚です。"
+            "選択できる写真は最大3枚です。"
         });
       }
 
@@ -3211,13 +2255,9 @@ app.listen(
 
     console.log(
       "個人化:",
-      "本人情報＋過去の思い出詳細＋利用者修正点数＋価値傾向"
+      "本人情報のみ（今回の思い出の補助情報）"
     );
 
-    console.log(
-      "最大履歴件数:",
-      MAX_HISTORY_COUNT
-    );
 
     console.log(
       "================================"
